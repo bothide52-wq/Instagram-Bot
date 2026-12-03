@@ -1,42 +1,74 @@
-# imports
-from instapy import InstaPy
-from instapy import smart_run
+import os
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import requests
 
-# login credentials
-insta_username = ''  # <- enter username here
-insta_password = ''  # <- enter password here
 
-# get an InstaPy session!
-# set headless_browser=True to run InstaPy in the background
-session = InstaPy(username=insta_username,
-                  password=insta_password)
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"Instagram Bot Service Running")
 
-with smart_run(session):
-    """ Activity flow """
-    # general settings
-    session.set_dont_include(["friend1", "friend2", "friend3"])
+    def log_message(self, format, *args):
+        return
 
-    # sets the percentage of people you want to follow
-    session.set_do_follow(True, percentage=50)
 
-    #sets the percentage of posts you want to comment
-    session.set_do_comment(True, percentage=100)
+def start_health_server():
+    port = int(os.environ.get("PORT", 10000))
+    server = HTTPServer(("0.0.0.0", port), HealthHandler)
+    server.serve_forever()
 
-    #list of random comments you want to post
-    session.set_comments(["hi @{}, have a look", "Great content @{} have a look", ":heart_eyes: :heart_eyes: :heart_eyes: @{}"])
 
-    # setting quotas for the daily and hourly action
-    session.set_quota_supervisor(enabled=True, peak_comments_daily=250, peak_comments_hourly=30, peak_likes_daily=250,
-                                 peak_likes_hourly=30, sleep_after=['likes', 'follows'])
+def fetch_hashtag_media(hashtag: str, access_token: str, ig_user_id: str):
+    """
+    Official Instagram Graph API / Business Discovery endpoint example.
+    Note: Direct automated password login, mass liking, commenting, and
+    following via unofficial scripts frequently trigger blocks or fail.
+    """
+    if not access_token or not ig_user_id:
+        print("[INFO] IG_ACCESS_TOKEN or IG_USER_ID set nahi hai. Bot idle mode me chal raha hai.")
+        return
 
-    #again some set of configuration which figures out whom to follow
-    session.set_relationship_bounds(enabled=True,
-                                    delimit_by_numbers=True,
-                                    max_followers=3000,
-                                    min_followers=150,
-                                    min_following=50)
+    url = f"https://graph.facebook.com/v21.0/ig_hashtag_search"
+    params = {
+        "user_id": ig_user_id,
+        "q": hashtag,
+        "access_token": access_token,
+    }
+    try:
+        response = requests.get(url, params=params, timeout=15)
+        print(f"[API] Tag '{hashtag}' status: {response.status_code}")
+    except requests.RequestException as exc:
+        print(f"[ERROR] Request failed for '{hashtag}': {exc}")
 
-    #tags to get posts from and amout is the actions you want
-    session.like_by_tags(['python3','javascript'], amount=300)
 
-session.end()
+def run_bot_loop():
+    insta_username = os.environ.get("INSTA_USERNAME", "")
+    insta_password = os.environ.get("INSTA_PASSWORD", "")
+    access_token = os.environ.get("IG_ACCESS_TOKEN", "")
+    ig_user_id = os.environ.get("IG_USER_ID", "")
+
+    tags = ["python3", "javascript"]
+    dont_include = {"friend1", "friend2", "friend3"}
+    comments = [
+        "hi {}, have a look",
+        "Great content {} have a look",
+        "Awesome post {}",
+    ]
+
+    print(f"[START] Bot initialized. Username configured: {bool(insta_username)} | Password set: {bool(insta_password)}")
+    print(f"[CONFIG] Tags: {tags} | Excluded: {sorted(dont_include)} | Comments count: {len(comments)}")
+
+    while True:
+        for tag in tags:
+            fetch_hashtag_media(tag, access_token, ig_user_id)
+            time.sleep(10)
+        time.sleep(60)
+
+
+if __name__ == "__main__":
+    threading.Thread(target=start_health_server, daemon=True).start()
+    run_bot_loop()
